@@ -19,6 +19,10 @@ These are mandatory:
    Skip the `ttyd` exec if the image's entrypoint already starts it (for example, the proxied worker image). Stop with `docker stop <container>`. Never use `docker run` to "restart" an existing container.
 3. **Environment variables are sourced from `~/.config/safeclaw/.secrets/` first.** Store each variable in a file named after it (for example `SLACK_TOKEN`, `GH_TOKEN`), then create/refresh through the skill or `run.sh`. Do not treat a container's `/home/sclaw/.env` as the source of truth: `run.sh` rebuilds it from `.secrets` and will drop manual additions.
 
+## Container collaboration (fleet roles)
+
+All SafeClaw containers share a role registry and collaboration protocol. Inside any container, read `/home/sclaw/shared-ro/safeclaw-roles.md` (host source: `~/workspace/safeclaw-shared/ro/safeclaw-roles.md` on 231 — edits there take effect in every container immediately, no rebuild). It defines which container handles which responsibility (for example, local-model deployments are handled by the `model-ops` peer) and the message formats peers expect. Read it before any cross-container work, and call `ListAgents` to map roles to current session names.
+
 ## Testing end to end
 
 After making changes, rebuild and test:
