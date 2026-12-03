@@ -111,7 +111,10 @@ else
     mkdir -p "$SAFECLAW_SHARED_DIR/ro" "$SAFECLAW_SHARED_DIR/rw"
     VOLUME_FLAGS="$VOLUME_FLAGS -v $SAFECLAW_SHARED_DIR/ro:/home/sclaw/shared-ro:ro -v $SAFECLAW_SHARED_DIR/rw:/home/sclaw/shared-rw"
     # --add-host 让容器内可以用 host.docker.internal 访问宿主机的 LiteLLM
-    docker run -d --ipc=host \
+    # Optional NET_ADMIN for per-container transparent proxying (proxied worker images)
+    CAPS_FLAGS=""
+    [ "${SAFECLAW_NET_ADMIN:-0}" = "1" ] && CAPS_FLAGS="--cap-add NET_ADMIN"
+    docker run -d --ipc=host ${CAPS_FLAGS} \
         --add-host=host.docker.internal:host-gateway \
         --name "$CONTAINER_NAME" \
         -p "${BIND_ADDR:-127.0.0.1}":${PORT}:7681 \
