@@ -55,7 +55,12 @@ get_container_port() {
     fi
 }
 
-PORT=$(get_container_port)
+# Allow an explicit host port for new containers (default: next free from 7681).
+if [ -n "${SAFECLAW_PORT:-}" ] && ! docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    PORT="$SAFECLAW_PORT"
+else
+    PORT=$(get_container_port)
+fi
 
 # Check if image exists (override via IMAGE_TAG env var for custom tags)
 IMAGE_TAG="${IMAGE_TAG:-safeclaw}"
@@ -94,6 +99,17 @@ else
         VOLUME_FLAGS="$VOLUME_FLAGS -v $VOLUME_MOUNT"
         echo "Mounting volume: $VOLUME_MOUNT"
     fi
+    # Peer mesh: every new container joins the shared session registry and
+    # messaging sockets so Claude Code sessions can ListAgents/SendMessage
+    # across containers. Named volumes are required (bind mounts cannot
+    # carry Unix sockets on Docker Desktop).
+    docker volume create safeclaw-peer-sessions >/dev/null
+    docker volume create safeclaw-peer-socks >/dev/null
+    VOLUME_FLAGS="$VOLUME_FLAGS -v safeclaw-peer-sessions:/home/sclaw/.claude/sessions -v safeclaw-peer-socks:/tmp/cc-socks"
+    # Host-shared read-only and read-write directories
+    SAFECLAW_SHARED_DIR="${SAFECLAW_SHARED_DIR:-$HOME/workspace/safeclaw-shared}"
+    mkdir -p "$SAFECLAW_SHARED_DIR/ro" "$SAFECLAW_SHARED_DIR/rw"
+    VOLUME_FLAGS="$VOLUME_FLAGS -v $SAFECLAW_SHARED_DIR/ro:/home/sclaw/shared-ro:ro -v $SAFECLAW_SHARED_DIR/rw:/home/sclaw/shared-rw"
     # --add-host 让容器内可以用 host.docker.internal 访问宿主机的 LiteLLM
     docker run -d --ipc=host \
         --add-host=host.docker.internal:host-gateway \
@@ -102,6 +118,9 @@ else
         ${DASHBOARD_PORT:+-p "${BIND_ADDR:-127.0.0.1}":${DASHBOARD_PORT}:7680} \
         $VOLUME_FLAGS "${IMAGE_TAG}" sleep infinity > /dev/null
 fi
+
+# Peer mesh volumes are root-owned on first use; hand them to the container user.
+docker exec -u root "$CONTAINER_NAME" sh -c 'mkdir -p /home/sclaw/.claude/sessions /tmp/cc-socks && chown -R sclaw:sclaw /home/sclaw/.claude/sessions /tmp/cc-socks' 2>/dev/null || true
 
 # === Timezone ===
 # System-level timezone (no TZ env var needed). The image bakes this in; applying
@@ -203,6 +222,16 @@ for secret_file in "$SECRETS_DIR"/*; do
         docker exec "$CONTAINER_NAME" sh -c "echo 'export $(basename "$secret_file")=$(cat "$secret_file")' >> /home/sclaw/.env"
     fi
 done
+
+# Auto-update Claude Code if a newer release is available (non-fatal).
+docker exec "$CONTAINER_NAME" sh -c 'command -v claude >/dev/null 2>&1 && timeout 60 claude update >/dev/null 2>&1 || true'
+
+# Keep the shared argus-wiki skill current and link it into the container.
+SYNC_SCRIPT="${SAFECLAW_SYNC_SCRIPT:-$HOME/workspace/repos/argus-wiki/tools/sync-safeclaw.sh}"
+if [ -f "$SYNC_SCRIPT" ]; then
+    bash "$SYNC_SCRIPT" >/tmp/safeclaw-sync.log 2>&1 || echo "Warning: argus-wiki sync failed (see /tmp/safeclaw-sync.log)" >&2
+fi
+docker exec "$CONTAINER_NAME" sh -c '[ -f /home/sclaw/shared-ro/argus-wiki/SKILL.md ] && mkdir -p /home/sclaw/.claude/skills/argus-wiki && ln -sf /home/sclaw/shared-ro/argus-wiki/SKILL.md /home/sclaw/.claude/skills/argus-wiki/SKILL.md' 2>/dev/null || true
 
 # Set git config from GitHub account if logged in
 if [ -f "$SECRETS_DIR/GH_TOKEN" ]; then

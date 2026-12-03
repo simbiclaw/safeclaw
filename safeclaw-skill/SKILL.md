@@ -1,6 +1,6 @@
 ---
 name: safeclaw-skill
-description: Manage SafeClaw sandboxed Docker containers — create/start/stop/delete/list/status sessions, exec shell commands, and send queries to Claude Code inside a container.
+description: Complete container lifecycle management for SafeClaw — sandboxed Docker containers running Claude Code with web terminal access. Use when creating, managing, or troubleshooting SafeClaw sessions.
 ---
 
 # SafeClaw Skill
@@ -48,6 +48,9 @@ safeclaw create myproject
 # Create with volume mount
 safeclaw create myproject -v /path/to/project:/home/sclaw/myproject
 
+# Create with an explicit host port
+SAFECLAW_PORT=27684 safeclaw create inspector-ticket
+
 # Send a query to Claude Code
 safeclaw query myproject "What is the capital of France?"
 
@@ -68,10 +71,48 @@ safeclaw status myproject
 - Command execution with output capture
 - Direct Claude Code query interface
 - Error handling and retry mechanisms
+- Auto-updates Claude Code inside the container on create/start (non-fatal)
+- Syncs the shared argus-wiki skill and links it into the container on create/start
+
+## Shared directories (host <-> container)
+
+Newly created containers mount two host directories automatically:
+
+| Host (default `~/workspace/safeclaw-shared`) | Container path | Access |
+|----------------------------------------------|----------------|--------|
+| `safeclaw-shared/ro` | `/home/sclaw/shared-ro` | read-only |
+| `safeclaw-shared/rw` | `/home/sclaw/shared-rw` | read-write |
+
+- Exchange files with the host without `docker cp`: files dropped in `rw/` appear on the host immediately; host files placed in `ro/` are visible inside the container.
+- Override the host path at create time: `SAFECLAW_SHARED_DIR=/path/to/dir safeclaw create <name>`.
+- Only new containers get these mounts; adding them to an existing container requires recreating it (session history survives, it lives on the host).
+
+## Peer mesh (cross-container messaging)
+
+Every newly created container also mounts the shared peer volumes:
+
+- `safeclaw-peer-sessions` -> `/home/sclaw/.claude/sessions`
+- `safeclaw-peer-socks` -> `/tmp/cc-socks`
+
+This lets its Claude session discover and message other peer containers with the in-session `ListAgents` / `SendMessage` tools. Notes:
+
+- Session names regenerate on every restart — always call `ListAgents` instead of hard-coding a name.
+- `claude agents --json` only lists sessions in the local PID domain; use the in-session tools for cross-container discovery.
+- Containers created outside this skill (raw `docker run`, missing volumes) do not join the mesh.
+
+## Explicit host port (SAFECLAW_PORT)
+
+By default a new container takes the next free port starting at 7681. Pin a specific port at create time:
+
+```bash
+SAFECLAW_PORT=27684 safeclaw create inspector-ticket
+```
+
+Only applies when creating a new container; an existing container keeps its published port.
 
 ## Requirements
 - Docker installed and running
-- SafeClaw project cloned at `~/workspace/repos/safeclaw` (or the repo containing the installed tool) or set via `SAFECLAW_PATH`
+- SafeClaw project cloned locally (the repo containing the installed tool) or set via `SAFECLAW_PATH`
 
 ## Remote Docker Host
 

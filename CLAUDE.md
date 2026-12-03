@@ -4,6 +4,21 @@ Sandboxed Docker container running Claude Code, accessible via a web terminal.
 
 See [architecture.md](architecture.md) for full design details.
 
+## Container lifecycle rules
+
+These are mandatory:
+
+1. **Create only through the safeclaw skill.** Never create a SafeClaw container with raw `docker run`. Use `safeclaw create` (it calls `scripts/run.sh`), which injects secrets from `~/.config/safeclaw/.secrets/` into `/home/sclaw/.env`, starts ttyd, and mounts session data. Existing manually created containers are grandfathered.
+2. **Start/stop with `docker start` / `docker stop`, then start ttyd.** To start a stopped container:
+
+   ```bash
+   docker start <container>
+   docker exec -d <container> ttyd -W -t titleFixed="SafeClaw - <session>" -p 7681 /home/sclaw/ttyd-wrapper.sh
+   ```
+
+   Skip the `ttyd` exec if the image's entrypoint already starts it (for example, the proxied worker image). Stop with `docker stop <container>`. Never use `docker run` to "restart" an existing container.
+3. **Environment variables are sourced from `~/.config/safeclaw/.secrets/` first.** Store each variable in a file named after it (for example `SLACK_TOKEN`, `GH_TOKEN`), then create/refresh through the skill or `run.sh`. Do not treat a container's `/home/sclaw/.env` as the source of truth: `run.sh` rebuilds it from `.secrets` and will drop manual additions.
+
 ## Testing end to end
 
 After making changes, rebuild and test:
@@ -75,13 +90,13 @@ Rebuilding containers or restarting sessions won't affect either.
 
 ## Starting and stopping containers
 
-Always use these methods (they handle ttyd startup):
+Preferred methods (they handle ttyd startup):
 - `./scripts/run.sh -s name -n` - create or start a session
 - Dashboard start/stop buttons - manage running sessions
 
 `run.sh` refreshes env vars from `~/.config/safeclaw/.secrets/` into the container's `/home/sclaw/.env`.
 
-**Don't use raw `docker start`** - it won't start ttyd inside the container.
+For manual start/stop of an existing container, follow rule 2 in "Container lifecycle rules" above. **Don't use raw `docker start` alone** - it won't start ttyd inside the container.
 
 ## Sending commands to the container via tmux
 

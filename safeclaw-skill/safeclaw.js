@@ -247,6 +247,16 @@ async function startSession(name) {
             error('Container failed to start within 30 seconds');
         }
 
+        // Auto-update Claude Code if a newer version is available (non-fatal)
+        exec(`docker exec ${containerName} sh -c 'command -v claude >/dev/null 2>&1 && timeout 60 claude update >/dev/null 2>&1 || true'`, { ignoreErrors: true });
+        // Sync the shared argus-wiki skill and link it into the container
+        const argusSync = process.env.SAFECLAW_SYNC_SCRIPT || path.join(os.homedir(), 'workspace/repos/argus-wiki/tools/sync-safeclaw.sh');
+        if (fs.existsSync(argusSync)) exec(`bash ${argusSync}`, { ignoreErrors: true });
+        exec(`docker exec ${containerName} sh -c '[ -f /home/sclaw/shared-ro/argus-wiki/SKILL.md ] && mkdir -p /home/sclaw/.claude/skills/argus-wiki && ln -sf /home/sclaw/shared-ro/argus-wiki/SKILL.md /home/sclaw/.claude/skills/argus-wiki/SKILL.md'`, { ignoreErrors: true });
+
+        // Start ttyd: raw `docker start` does not start it (see Container lifecycle rules)
+        exec(`docker exec -d ${containerName} ttyd -W -t titleFixed="SafeClaw - ${name}" -p 7681 /home/sclaw/ttyd-wrapper.sh`, { ignoreErrors: true });
+
         // Wait for ttyd
         if (!waitForTtyd(containerName, 30000)) {
             error('ttyd failed to start within 30 seconds');
